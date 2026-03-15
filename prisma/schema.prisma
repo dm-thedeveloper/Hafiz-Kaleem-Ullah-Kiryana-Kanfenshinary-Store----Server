@@ -1,0 +1,224 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+
+enum PaymentMethods {
+  CASH
+  UDHAAAR
+  ONLINE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum LoanStatus {
+  ACTIVE      // abhi bhi baaki hai
+  PARTIAL     // kuch pay ho gaya
+  CLOSED      // pura pay ho gaya
+  OVERDUE     // due date nikal gayi
+  WRITTEN_OFF // wasooli nahi hogi
+}
+
+
+
+
+model Supplier {
+  id           String    @id @default(cuid())
+  supplierName String?
+  shopName     String?
+  phone        String?   
+  whatsAppNumber String?   
+  address      String?
+  manager      String?
+  email        String?   
+  image        String?
+  isComplete   Boolean    @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  products     Product[]
+}
+
+model Product {
+  id             String     @id @default(cuid())
+  name           String?
+  description    String?
+
+  // ✅ Units
+  purchaseUnit   String?    @default("piece")   // "carton", "box", "dozen", "bag" — jis mein khareedta hai
+  saleUnit       String    @default("piece")   // "liter", "piece", "kg" — jis mein bechta hai
+  conversionRate Float?      @default(1) // 1 carton = 12 liters → 12
+
+  // ✅ Prices
+  wholesalePrice Float?      // 1 purchaseUnit ka price — 1 carton = 2400
+  retailPrice    Float?      // 1 saleUnit ka price — 1 liter = 250
+
+  // ✅ Stock — hamesha saleUnit mein
+  stock          Float?      // 24.0 liters (Int se Float — half liter bhi ho sakta hai)
+
+  // ✅ Stock Alerts — saleUnit mein
+  lowStockAlert  Float?      @default(10) // 10 liters pe alert
+  isActive       Boolean    @default(true)
+
+  // ✅ Expiry
+  expiryDate     DateTime?
+  expiryAlert    Int?        @default(7) // expire hone se kitne din pehle alert
+
+  // ✅ Image
+  images         String[]
+  isComplete     Boolean    @default(false)
+
+
+  supplier       Supplier   @relation(fields: [supplierId], references: [id])
+  supplierId     String
+
+  billItems      BillItem[]
+  
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+}
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  description String? // ✅ Customer ke description ke kiss ke behalf pe aaya hai wagera
+  image     String? // ✅ Customer ke image
+  phone     String?  
+  address   String?
+  isComplete Boolean    @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+
+  bills     Bill[]   // ✅ Customer ke saare bills
+  loans  Loan[]  
+}
+
+model Bill {
+  id           String     @id @default(cuid())
+  billNumber   Int        @unique @default(autoincrement())
+  totalAmount  Float?
+  totalCost    Float?
+  profit       Float?
+  createdAt    DateTime   @default(now())
+
+  // Payment
+  payments Payment[]
+
+  customer     Customer?   @relation(fields: [customerId], references: [id]) // ✅ Bill se Customer
+  customerId   String?
+
+  items        BillItem[]
+  loans        Loan?
+}
+
+model BillItem {
+  id          String  @id @default(cuid())
+  quantity    Float?
+  priceAtSale Float?
+  costAtSale  Float?
+  profit      Float?    
+
+  product     Product @relation(fields: [productId], references: [id])
+  productId   String
+
+  bill        Bill?    @relation(fields: [billId], references: [id])
+  billId      String?
+}
+model Payment {
+  id          String  @id @default(cuid())
+  
+  amount      Float?
+  method      PaymentMethods
+  status      PaymentStatus
+  paymentDate DateTime?
+
+  notes       String?
+  receipt     String?
+  receiptUrl  String[]
+  receiptDate DateTime[]
+
+  bill        Bill?    @relation(fields: [billId], references: [id])
+  billId      String?
+
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+
+model Loan {
+  id            String     @id @default(cuid())
+  
+  totalAmount   Float?      // kitna udhaar tha total
+  paidAmount    Float?      @default(0) // ab tak kitna pay hua
+  remainingAmount Float?    // baaki kitna hai (auto calculate)
+  
+  dueDate       DateTime?  // kab tak pay karna hai
+  notes         String?    // koi note
+  
+  status        LoanStatus @default(ACTIVE)
+  
+  // Bill se link — optional (direct loan ho sakta hai bina bill ke)
+  bill          Bill?      @relation(fields: [billId], references: [id])
+  billId        String?    @unique
+  
+  // Customer se link — zaroori
+  customer      Customer?   @relation(fields: [customerId], references: [id])
+  customerId    String?
+  
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  
+  // Payments history
+  loanPayments  LoanPayment[]
+}
+
+model LoanPayment {
+  id          String   @id @default(cuid())
+  amount      Float ?                   // kitna pay kiya
+  method      PaymentMethods @default(CASH)          // cash, online
+  paidAt      DateTime @default(now()) // kab pay kiya
+  notes       String?                  // koi note
+  receiptUrl  String?                  // receipt image
+  
+  loan        Loan?     @relation(fields: [loanId], references: [id])
+  loanId      String?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+
+
+
+
+
+
+
+// Case 1 — Full Udhaar:
+// Bill = Rs. 1500
+// Payment method = UDHAAR
+// → Loan ban gaya: totalAmount=1500, paidAmount=0, remaining=1500
+
+// Case 2 — Partial:
+// Bill = Rs. 1500
+// Cash = Rs. 500, Udhaar = Rs. 1000
+// → Bill mein 2 payments:
+//    Payment(CASH, 500, SUCCESS)
+//    Payment(UDHAAR, 1000, PENDING)
+// → Loan ban gaya: totalAmount=1000, paidAmount=0, remaining=1000
+
+// Case 3 — Loan Payment:
+// Customer Rs. 300 deta hai
+// → LoanPayment(300) create hoti hai
+// → Loan update: paidAmount=300, remaining=700
+// → Agar remaining=0 → status=CLOSED ✅
